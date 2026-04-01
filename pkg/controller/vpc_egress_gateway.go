@@ -441,28 +441,28 @@ func (c *Controller) reconcileVpcEgressGatewayWorkload(gw *kubeovnv1.VpcEgressGa
 	}
 	initEnv = append(initEnv, ipv6Env...)
 
+	var evpnConf *kubeovnv1.EvpnConf
 	if gw.Spec.BgpConf != "" {
 		initEnv = append(initEnv, corev1.EnvVar{
 			Name:  "ENABLE_BGP",
 			Value: "true",
 		})
-	}
 
-	var evpnConf *kubeovnv1.EvpnConf
-	if gw.Spec.EvpnConf != "" {
-		evpnConf, err = c.evpnConfLister.Get(gw.Spec.EvpnConf)
-		if err != nil {
-			err = fmt.Errorf("failed to get EvpnConf %s: %w", gw.Spec.EvpnConf, err)
-			klog.Error(err)
-			return attachmentNetworkName, nil, nil, nil, err
+		if gw.Spec.EvpnConf != "" {
+			evpnConf, err = c.evpnConfLister.Get(gw.Spec.EvpnConf)
+			if err != nil {
+				err = fmt.Errorf("failed to get EvpnConf %s: %w", gw.Spec.EvpnConf, err)
+				klog.Error(err)
+				return attachmentNetworkName, nil, nil, nil, err
+			}
+			initEnv = append(initEnv, corev1.EnvVar{
+				Name:  "ENABLE_EVPN",
+				Value: "true",
+			}, corev1.EnvVar{
+				Name:  "VNI",
+				Value: strconv.FormatUint(uint64(evpnConf.Spec.VNI), 10),
+			})
 		}
-		initEnv = append(initEnv, corev1.EnvVar{
-			Name:  "ENABLE_EVPN",
-			Value: "true",
-		}, corev1.EnvVar{
-			Name:  "VNI",
-			Value: strconv.FormatUint(uint64(evpnConf.Spec.VNI), 10),
-		})
 	}
 
 	// generate workload

@@ -68,19 +68,25 @@ func renderFRRConfig() error {
 
 	config.Password = os.Getenv("BGP_PASSWORD")
 	if holdTime := os.Getenv("BGP_HOLD_TIME"); holdTime != "" {
-		if seconds, err := parseDurationToSeconds(holdTime); err == nil {
-			config.HoldTime = seconds
+		seconds, err := parseDurationToSeconds(holdTime)
+		if err != nil {
+			return fmt.Errorf("failed to parse BGP_HOLD_TIME %q: %w", holdTime, err)
 		}
+		config.HoldTime = seconds
 	}
 	if keepaliveTime := os.Getenv("BGP_KEEPALIVE_TIME"); keepaliveTime != "" {
-		if seconds, err := parseDurationToSeconds(keepaliveTime); err == nil {
-			config.KeepaliveTime = seconds
+		seconds, err := parseDurationToSeconds(keepaliveTime)
+		if err != nil {
+			return fmt.Errorf("failed to parse BGP_KEEPALIVE_TIME %q: %w", keepaliveTime, err)
 		}
+		config.KeepaliveTime = seconds
 	}
 	if connectTime := os.Getenv("BGP_CONNECT_TIME"); connectTime != "" {
-		if seconds, err := parseDurationToSeconds(connectTime); err == nil {
-			config.ConnectTime = seconds
+		seconds, err := parseDurationToSeconds(connectTime)
+		if err != nil {
+			return fmt.Errorf("failed to parse BGP_CONNECT_TIME %q: %w", connectTime, err)
 		}
+		config.ConnectTime = seconds
 	}
 	if ebgpMultiHop := os.Getenv("BGP_EBGP_MULTIHOP"); ebgpMultiHop != "" {
 		config.EbgpMultiHop = ebgpMultiHop == "true"
@@ -154,6 +160,9 @@ func validateConfig(config *Config) error {
 		if _, err := strconv.ParseUint(config.VNI, 10, 32); err != nil {
 			return fmt.Errorf("VNI must be a valid uint32: %w", err)
 		}
+		if len(config.RouteTargets) == 0 {
+			return errors.New("ROUTE_TARGETS is required when VNI is set")
+		}
 	}
 
 	return nil
@@ -165,7 +174,7 @@ func renderTemplateToFile(templateContent, outputPath string, data any) error {
 		return fmt.Errorf("failed to parse template: %w", err)
 	}
 
-	f, err := os.Create(outputPath)
+	f, err := os.OpenFile(outputPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o640)
 	if err != nil {
 		return fmt.Errorf("failed to create file %s: %w", outputPath, err)
 	}
