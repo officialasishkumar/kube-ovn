@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -337,6 +338,10 @@ var _ = framework.SerialDescribe("[group:veg-evpn]", func() {
 			f.PodClient().DeleteSync(clientPodName)
 		})
 
+		ginkgo.By("Recording FRR peer VXLAN RX statistics before connectivity test")
+		peerRxBefore := getVxlanPackets(f, namespaceName, frrPeerPodName, frrPeerContainerName, "RX")
+		framework.Logf("Before ping: Peer vxlan-vpn RX=%d", peerRxBefore)
+
 		ginkgo.By("Testing connectivity from client pod to backend network via EVPN tunnel")
 		framework.WaitUntil(3*time.Second, 3*time.Minute, func(_ context.Context) (bool, error) {
 			output, err := e2epodoutput.RunHostCmd(namespaceName, clientPodName,
@@ -346,6 +351,12 @@ var _ = framework.SerialDescribe("[group:veg-evpn]", func() {
 			}
 			return strings.Contains(output, " 0% packet loss") || strings.Contains(output, "3 received"), nil
 		}, "ping from client pod to backend network "+backendPingIP+" via EVPN tunnel")
+
+		ginkgo.By("Verifying VXLAN encapsulation via FRR peer RX packet count increase")
+		peerRxAfter := getVxlanPackets(f, namespaceName, frrPeerPodName, frrPeerContainerName, "RX")
+		framework.Logf("After ping: Peer vxlan-vpn RX=%d", peerRxAfter)
+		framework.ExpectTrue(peerRxAfter > peerRxBefore,
+			"FRR peer vxlan-vpn RX packets should increase, proving traffic was VXLAN-encapsulated (before=%d, after=%d)", peerRxBefore, peerRxAfter)
 	})
 })
 
@@ -447,4 +458,26 @@ exit
 	// Start FRR daemons in the background (container was started with sleep infinity)
 	_, _, err = framework.ExecShellInContainer(f, namespace, podName, frrPeerContainerName, "nohup /usr/lib/frr/docker-start > /dev/null 2>&1 &")
 	framework.ExpectNoError(err, "starting FRR daemons")
+}
+
+// getVxlanPackets parses `ip -s link show vxlan-vpn` output and returns the packet count
+// for the given direction ("RX" or "TX").
+func getVxlanPackets(f *framework.Framework, namespace, podName, container, direction string) int64 {
+	ginkgo.GinkgoHelper()
+	stdout, _, err := framework.ExecShellInContainer(f, namespace, podName, container, "ip -s link show vxlan-vpn")
+	framework.ExpectNoError(err, "getting vxlan-vpn stats from pod %s", podName)
+
+	lines := strings.Split(stdout, "\n")
+	for i, line := range lines {
+		if strings.Contains(strings.TrimSpace(line), direction+":") && i+1 < len(lines) {
+			fields := strings.Fields(lines[i+1])
+			if len(fields) >= 2 {
+				packets, err := strconv.ParseInt(fields[1], 10, 64)
+				framework.ExpectNoError(err, "parsing %s packets from vxlan-vpn stats", direction)
+				return packets
+			}
+		}
+	}
+	framework.Failf("failed to parse %s packets from vxlan-vpn stats:\n%s", direction, stdout)
+	return 0
 }
